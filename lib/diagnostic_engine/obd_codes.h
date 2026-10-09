@@ -1,8 +1,6 @@
 #ifndef OBD_CODES_H
 #define OBD_CODES_H
 
-#include <Arduino.h>
-
 enum SeverityLevel {
     CRIT,
     WARN,
