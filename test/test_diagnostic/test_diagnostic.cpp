@@ -1,19 +1,19 @@
 #include <unity.h>
 #include "diagnostic_engine.h"
+#include "virtual_ecu.h"
 
 void setUp(void) {}
 void tearDown(void) {}
 
+// Existing 7 Engine-State & OBD-II Unit Tests
 void test_engine_status_running(void) {
-    // Test 1: Ignition ON, RPM = 850 (fresh), Battery = 14.2V -> ENGINE_RUNNING
     unsigned long now = 10000;
-    unsigned long lastRpmTime = 9500; // age 500ms (< 3000ms)
+    unsigned long lastRpmTime = 9500;
     EngineStatus status = determineEngineStatus(14.2f, true, now, lastRpmTime, 850, true);
     TEST_ASSERT_EQUAL(ENGINE_RUNNING, status);
 }
 
 void test_engine_status_stopped(void) {
-    // Test 2: Ignition ON, RPM = 0, Battery = 12.6V -> ENGINE_STOPPED
     unsigned long now = 10000;
     unsigned long lastRpmTime = 9500;
     EngineStatus status = determineEngineStatus(12.6f, true, now, lastRpmTime, 0, true);
@@ -21,15 +21,13 @@ void test_engine_status_stopped(void) {
 }
 
 void test_engine_status_unknown(void) {
-    // Test 3: Ignition ON, ECU disconnected, RPM stale (>3s), Battery = 13.1V -> ENGINE_UNKNOWN
     unsigned long now = 10000;
-    unsigned long lastRpmTime = 5000; // age 5000ms (> 3000ms)
+    unsigned long lastRpmTime = 5000;
     EngineStatus status = determineEngineStatus(13.1f, true, now, lastRpmTime, 850, false);
     TEST_ASSERT_EQUAL(ENGINE_UNKNOWN, status);
 }
 
 void test_engine_status_ignition_off(void) {
-    // Test 6: Ignition OFF -> ENGINE_STOPPED
     unsigned long now = 10000;
     unsigned long lastRpmTime = 9500;
     EngineStatus status = determineEngineStatus(12.6f, false, now, lastRpmTime, 850, true);
@@ -37,14 +35,14 @@ void test_engine_status_ignition_off(void) {
 }
 
 void test_obd_decoding_rpm(void) {
-    uint8_t data[8] = {0x04, 0x41, 0x0C, 0x0D, 0xDC, 0x00, 0x00, 0x00}; // RPM = 3548 / 4 = 887
+    uint8_t data[8] = {0x04, 0x41, 0x0C, 0x0D, 0xDC, 0x00, 0x00, 0x00};
     int rpm = 0, coolant = 0, speed = 0, throttle = 0;
     decodeOBDResponse(0x0C, data, 8, rpm, coolant, speed, throttle);
     TEST_ASSERT_EQUAL(887, rpm);
 }
 
 void test_obd_decoding_coolant(void) {
-    uint8_t data[8] = {0x03, 0x41, 0x05, 0x82, 0x00, 0x00, 0x00, 0x00}; // Coolant = 130 - 40 = 90
+    uint8_t data[8] = {0x03, 0x41, 0x05, 0x82, 0x00, 0x00, 0x00, 0x00};
     int rpm = 0, coolant = 0, speed = 0, throttle = 0;
     decodeOBDResponse(0x05, data, 8, rpm, coolant, speed, throttle);
     TEST_ASSERT_EQUAL(90, coolant);
@@ -52,14 +50,69 @@ void test_obd_decoding_coolant(void) {
 
 void test_dtc_decoding(void) {
     char dtc[6];
-    // P0300: byteA = 0x03, byteB = 0x00
     bool res = decodeDTCBytes(0x03, 0x00, dtc);
     TEST_ASSERT_TRUE(res);
     TEST_ASSERT_EQUAL_STRING("P0300", dtc);
 }
 
+// New Automated Virtual Vehicle Simulator Tests
+void test_sim_scenario_normal(void) {
+    VirtualVehicleSimulator sim;
+    sim.setScenario(SCENARIO_NORMAL);
+    TEST_ASSERT_TRUE(sim.isIgnitionOn());
+    TEST_ASSERT_TRUE(sim.isEcuConnected());
+    TEST_ASSERT_EQUAL(ENGINE_RUNNING, sim.evaluateEngineStatus(10000));
+
+    uint8_t response[8];
+    bool success = sim.requestPID(0x0C, response);
+    TEST_ASSERT_TRUE(success);
+    int rpm = 0, coolant = 0, speed = 0, throttle = 0;
+    decodeOBDResponse(0x0C, response, 8, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(850, rpm);
+}
+
+void test_sim_scenario_weak_batt(void) {
+    VirtualVehicleSimulator sim;
+    sim.setScenario(SCENARIO_WEAK_BATT);
+    TEST_ASSERT_TRUE(sim.getBatteryVoltage() < 11.5f);
+    std::string warning = sim.evaluateWarnings(sim.evaluateEngineStatus(10000));
+    TEST_ASSERT_TRUE(warning.find("CRITICAL") != std::string::npos);
+}
+
+void test_sim_scenario_alt_fail(void) {
+    VirtualVehicleSimulator sim;
+    sim.setScenario(SCENARIO_ALT_FAIL);
+    EngineStatus status = sim.evaluateEngineStatus(10000);
+    TEST_ASSERT_EQUAL(ENGINE_RUNNING, status);
+    std::string warning = sim.evaluateWarnings(status);
+    TEST_ASSERT_TRUE(warning.find("Alternator Failure") != std::string::npos);
+}
+
+void test_sim_scenario_ecu_loss(void) {
+    VirtualVehicleSimulator sim;
+    sim.setScenario(SCENARIO_ECU_LOSS);
+    TEST_ASSERT_FALSE(sim.isEcuConnected());
+    EngineStatus status = sim.evaluateEngineStatus(10000);
+    TEST_ASSERT_EQUAL(ENGINE_UNKNOWN, status); // Stale RPM + high voltage fallback
+}
+
+void test_sim_scenario_dtcs(void) {
+    VirtualVehicleSimulator sim;
+    sim.setScenario(SCENARIO_DTCS);
+    uint8_t response[8];
+    bool success = sim.requestMode03DTCs(response);
+    TEST_ASSERT_TRUE(success);
+    TEST_ASSERT_EQUAL(2, response[2]); // 2 DTCs
+    
+    char dtcStr[6];
+    bool decoded1 = decodeDTCBytes(response[3], response[4], dtcStr);
+    TEST_ASSERT_TRUE(decoded1);
+    TEST_ASSERT_EQUAL_STRING("P0300", dtcStr);
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
+    // Existing 7 tests
     RUN_TEST(test_engine_status_running);
     RUN_TEST(test_engine_status_stopped);
     RUN_TEST(test_engine_status_unknown);
@@ -67,5 +120,11 @@ int main(int argc, char **argv) {
     RUN_TEST(test_obd_decoding_rpm);
     RUN_TEST(test_obd_decoding_coolant);
     RUN_TEST(test_dtc_decoding);
+    // New simulator tests
+    RUN_TEST(test_sim_scenario_normal);
+    RUN_TEST(test_sim_scenario_weak_batt);
+    RUN_TEST(test_sim_scenario_alt_fail);
+    RUN_TEST(test_sim_scenario_ecu_loss);
+    RUN_TEST(test_sim_scenario_dtcs);
     return UNITY_END();
 }
