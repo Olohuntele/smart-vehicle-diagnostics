@@ -18,8 +18,10 @@ SystemState currentState = STATE_BOOT;
 // Configuration & Timers
 const unsigned long IDLE_TIMEOUT = 60000; // 60 seconds of inactivity triggers Sleep
 unsigned long lastActivityTime = 0;
-unsigned long telemetryInterval = 3000;   // 3 seconds transmission delay
+unsigned long telemetryInterval = 2500;   // 2.5 seconds telemetry delay
 unsigned long lastTelemetryTime = 0;
+unsigned long dtcScanInterval = 15000;    // 15 seconds DTC scan interval
+unsigned long lastDtcScanTime = 0;
 String inputBuffer = "";
 
 // Hardware Pins & Telemetry Configuration
@@ -37,6 +39,19 @@ MCP2515 mcp2515(5); // CS pin = 5
 // LCD I2C Configuration (Address 0x27, 16 columns, 2 rows)
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
+// Live Telemetry Data Store
+int liveRPM = 0;
+int liveCoolantTemp = -99;
+int liveSpeed = 0;
+int liveThrottle = 0;
+unsigned long lastECUResponseTime = 0;
+bool ecuConnected = false;
+
+// OBD-II PID Polling Sequencer (Mode 01)
+const uint8_t OBD_PIDS[] = { 0x0C, 0x05, 0x0D, 0x11 }; // RPM, Coolant Temp, Speed, Throttle Position
+const int NUM_PIDS = sizeof(OBD_PIDS) / sizeof(OBD_PIDS[0]);
+int currentPIDIndex = 0;
+
 // Function Prototypes
 void handleBootState();
 void handleTelemetryState();
@@ -46,8 +61,9 @@ void updateDisplay(const char* line1, const char* line2);
 float readBatteryVoltage();
 void checkBatteryHealth(float voltage, bool engineRunning);
 void initCANBus();
-void requestOBDPIDs();
+void requestOBDPID(uint8_t pid);
 void scanMode03DTCs();
+void decodeAndProcessDTC(uint8_t byteA, uint8_t byteB);
 
 void setup() {
   Serial.begin(115200);
@@ -89,7 +105,7 @@ void setup() {
 }
 
 void loop() {
-  // 1. Non-blocking Serial / CAN Reading
+  // 1. Non-blocking Serial Reading
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
     
@@ -104,19 +120,62 @@ void loop() {
     }
   }
 
-  // Check incoming CAN messages if any
+  // Check incoming CAN messages from ECU (0x7E8 to 0x7EF)
   if (mcp2515.readMessage(&canMsg) == MCP2515::ERROR_OK) {
     lastActivityTime = millis();
-    if (canMsg.can_id == 0x7E8) {
-      Serial.print("[CAN RX] ID: 0x");
-      Serial.print(canMsg.can_id, HEX);
-      Serial.print(" Data: ");
-      for (int i = 0; i < canMsg.can_dlc; i++) {
-        Serial.print(canMsg.data[i], HEX);
-        Serial.print(" ");
+    if (canMsg.can_id >= 0x7E8 && canMsg.can_id <= 0x7EF) {
+      lastECUResponseTime = millis();
+      ecuConnected = true;
+
+      // Check Mode 01 PID Response (Service 0x41)
+      if (canMsg.can_dlc >= 3 && canMsg.data[1] == 0x41) {
+        uint8_t pid = canMsg.data[2];
+        switch (pid) {
+          case 0x0C: // Engine RPM: ((A*256)+B)/4
+            if (canMsg.can_dlc >= 5) {
+              liveRPM = ((canMsg.data[3] * 256) + canMsg.data[4]) / 4;
+            }
+            break;
+          case 0x05: // Coolant Temperature: A - 40
+            if (canMsg.can_dlc >= 4) {
+              liveCoolantTemp = (int)canMsg.data[3] - 40;
+            }
+            break;
+          case 0x0D: // Vehicle Speed: A
+            if (canMsg.can_dlc >= 4) {
+              liveSpeed = canMsg.data[3];
+            }
+            break;
+          case 0x11: // Throttle Position: (A * 100) / 255
+            if (canMsg.can_dlc >= 4) {
+              liveThrottle = (canMsg.data[3] * 100) / 255;
+            }
+            break;
+          default:
+            break;
+        }
       }
-      Serial.println();
+      // Check Mode 03 DTC Response (Service 0x43)
+      else if (canMsg.can_dlc >= 2 && canMsg.data[1] == 0x43) {
+        uint8_t dtcCount = canMsg.data[2];
+        Serial.print("[CAN RX] Mode 03 DTC Response - Fault count: ");
+        Serial.println(dtcCount);
+        
+        // Each DTC is 2 bytes, packed starting at byte 3
+        for (int i = 0; i < dtcCount && (3 + i * 2 + 1) < canMsg.can_dlc; i++) {
+          uint8_t byteA = canMsg.data[3 + (i * 2)];
+          uint8_t byteB = canMsg.data[3 + (i * 2) + 1];
+          decodeAndProcessDTC(byteA, byteB);
+        }
+      }
     }
+  }
+
+  // Check ECU communication timeout (5 seconds without response marks ECU offline)
+  if (ecuConnected && (millis() - lastECUResponseTime > 5000)) {
+    ecuConnected = false;
+    liveRPM = 0;
+    liveSpeed = 0;
   }
 
   // 2. State Machine Execution
@@ -127,9 +186,16 @@ void loop() {
       break;
 
     case STATE_LIVE_TELEMETRY:
+      // Periodic Telemetry PID request (round-robin)
       if (millis() - lastTelemetryTime > telemetryInterval) {
         handleTelemetryState();
         lastTelemetryTime = millis();
+      }
+
+      // Periodic Mode 03 DTC scan (e.g. every 15 seconds)
+      if (millis() - lastDtcScanTime > dtcScanInterval) {
+        scanMode03DTCs();
+        lastDtcScanTime = millis();
       }
       
       // Check idle timeout or ignition off
@@ -162,21 +228,23 @@ void initCANBus() {
   mcp2515.setNormalMode();
 }
 
-void requestOBDPIDs() {
+void requestOBDPID(uint8_t pid) {
   struct can_frame requestFrame;
   requestFrame.can_id = 0x7DF; // OBD-II broadcast ID
   requestFrame.can_dlc = 8;
-  requestFrame.data[0] = 0x02; // Number of additional bytes
+  requestFrame.data[0] = 0x02; // Number of additional data bytes
   requestFrame.data[1] = 0x01; // Mode 1 (Current Data)
-  requestFrame.data[2] = 0x0C; // PID 0x0C: Engine RPM
-  requestFrame.data[3] = 0x05; // PID 0x05: Coolant Temperature
-  requestFrame.data[4] = 0x0D; // PID 0x0D: Vehicle Speed
-  requestFrame.data[5] = 0x11; // PID 0x11: Throttle Position
+  requestFrame.data[2] = pid;  // Requested PID
+  requestFrame.data[3] = 0x00;
+  requestFrame.data[4] = 0x00;
+  requestFrame.data[5] = 0x00;
   requestFrame.data[6] = 0x00;
   requestFrame.data[7] = 0x00;
 
   mcp2515.sendMessage(&requestFrame);
-  Serial.println("[CAN TX] Sent OBD-II PID Request (RPM, Coolant, Speed, Throttle)");
+  Serial.print("[CAN TX] Requested PID 0x");
+  if (pid < 0x10) Serial.print("0");
+  Serial.println(pid, HEX);
 }
 
 void scanMode03DTCs() {
@@ -194,6 +262,31 @@ void scanMode03DTCs() {
 
   mcp2515.sendMessage(&dtcRequest);
   Serial.println("[CAN TX] Sent Mode 03 DTC Scan Request");
+}
+
+void decodeAndProcessDTC(uint8_t byteA, uint8_t byteB) {
+  if (byteA == 0x00 && byteB == 0x00) return; // Empty / Padding
+
+  char prefix = 'P';
+  uint8_t typeBits = (byteA >> 6) & 0x03;
+  switch (typeBits) {
+    case 0: prefix = 'P'; break; // Powertrain
+    case 1: prefix = 'C'; break; // Chassis
+    case 2: prefix = 'B'; break; // Body
+    case 3: prefix = 'U'; break; // Network
+  }
+
+  char dtcStr[6];
+  snprintf(dtcStr, sizeof(dtcStr), "%c%X%X%X%X",
+           prefix,
+           (byteA >> 4) & 0x03,
+           byteA & 0x0F,
+           (byteB >> 4) & 0x0F,
+           byteB & 0x0F);
+
+  Serial.print("[DTC DECODE] Extracted DTC: ");
+  Serial.println(dtcStr);
+  processCode(String(dtcStr));
 }
 
 void handleBootState() {
@@ -222,7 +315,8 @@ float readBatteryVoltage() {
 void checkBatteryHealth(float voltage, bool engineRunning) {
   Serial.print("[BATTERY] Voltage: ");
   Serial.print(voltage, 2);
-  Serial.println(" V");
+  Serial.println(" V | Engine Running: ");
+  Serial.println(engineRunning ? "YES" : "NO");
 
   if (voltage < 11.5f) {
     Serial.println("🚨 CRITICAL VOLTAGE ALERT: Risk of no-start condition!");
@@ -238,14 +332,27 @@ void checkBatteryHealth(float voltage, bool engineRunning) {
 
 void handleTelemetryState() {
   float battVoltage = readBatteryVoltage();
-  bool engineRunning = (battVoltage > 13.2f);
+  
+  // Robust Engine-State Detection:
+  // Ignition ON AND (RPM > 300 OR (ECU connected AND charging voltage > 13.1V))
+  bool ignitionOn = (digitalRead(IGNITION_SENSE_PIN) == HIGH);
+  bool engineRunning = ignitionOn && ((liveRPM > 300) || (ecuConnected && battVoltage > 13.1f));
 
-  Serial.println("\n[ECU POLL] Requesting Live Telemetry & OBD-II PIDs...");
+  Serial.println("\n[ECU POLL] Requesting Live Telemetry...");
   checkBatteryHealth(battVoltage, engineRunning);
-  requestOBDPIDs();
 
+  // Poll next PID in round-robin sequence
+  uint8_t pidToRequest = OBD_PIDS[currentPIDIndex];
+  requestOBDPID(pidToRequest);
+  currentPIDIndex = (currentPIDIndex + 1) % NUM_PIDS;
+
+  // Update Display with real live telemetry or fallback
   char line2Buf[17];
-  snprintf(line2Buf, sizeof(line2Buf), "B:%.1fV R:850 T:90C", battVoltage);
+  if (ecuConnected && liveCoolantTemp > -40) {
+    snprintf(line2Buf, sizeof(line2Buf), "B:%.1fV R:%d T:%dC", battVoltage, liveRPM, liveCoolantTemp);
+  } else {
+    snprintf(line2Buf, sizeof(line2Buf), "B:%.1fV ECU:Wait", battVoltage);
+  }
   updateDisplay("LIVE TELEMETRY", line2Buf);
 }
 
@@ -306,6 +413,10 @@ void handleSleepState() {
   // Turn off LCD backlight to save battery
   lcd.noBacklight();
   updateDisplay("SYSTEM SLEEP", "Battery Protected");
+
+  // Put MCP2515 CAN controller into low-power sleep mode
+  mcp2515.setSleepMode();
+  Serial.println("[POWER MANAGEMENT] MCP2515 placed in sleep mode.");
 
   // Configure Wake-up Sources:
   // 1. Timer wakeup every 5 minutes for stationary battery health check
