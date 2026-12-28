@@ -36,7 +36,6 @@ smart-vehicle-diagnostics/
 │       ├── virtual_ecu.cpp
 │       └── virtual_ecu.h
 ├── src/
-│   ├── diagnostic.h
 │   └── main.cpp
 └── test/
     ├── interactive_sim/
@@ -44,6 +43,14 @@ smart-vehicle-diagnostics/
     └── test_diagnostic/
         └── test_diagnostic.cpp
 ```
+
+## Known limitations
+
+- Mode 03 handles single-frame replies only; more than 2 DTCs are not fully read.
+- Decoders do not yet distinguish unsupported, failed, or missing data.
+- Tests use a simulator written with the same frame assumptions as the firmware, so they do not prove real-vehicle compatibility.
+- The MCP2515 crystal frequency (8 MHz in code) and 5V/3.3V logic levels are unverified on the actual board.
+- Nothing has been tested on a real vehicle.
 
 ---
 

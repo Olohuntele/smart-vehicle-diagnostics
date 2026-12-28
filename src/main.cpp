@@ -147,6 +147,15 @@ void loop() {
         uint8_t dtcCount = canMsg.data[2];
         Serial.print("[CAN RX] Mode 03 DTC Response - Fault count: ");
         Serial.println(dtcCount);
+
+        uint8_t dtcsThatFit = canMsg.can_dlc > 3 ? (canMsg.can_dlc - 3) / 2 : 0;
+        if (dtcCount > dtcsThatFit) {
+          Serial.print("[CAN RX] WARNING: ECU reports ");
+          Serial.print(dtcCount);
+          Serial.print(" DTCs but only ");
+          Serial.print(dtcsThatFit);
+          Serial.println(" fit in this single frame; list is INCOMPLETE (multi-frame not supported)");
+        }
         
         for (int i = 0; i < dtcCount && (3 + i * 2 + 1) < canMsg.can_dlc; i++) {
           uint8_t byteA = canMsg.data[3 + (i * 2)];

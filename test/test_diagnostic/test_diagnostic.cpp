@@ -55,6 +55,57 @@ void test_dtc_decoding(void) {
     TEST_ASSERT_EQUAL_STRING("P0300", dtc);
 }
 
+void test_dtc_decoding_code_formats(void) {
+    char dtc[6];
+
+    TEST_ASSERT_TRUE(decodeDTCBytes(0x01, 0x71, dtc));
+    TEST_ASSERT_EQUAL_STRING("P0171", dtc);
+    TEST_ASSERT_TRUE(decodeDTCBytes(0x20, 0x00, dtc));
+    TEST_ASSERT_EQUAL_STRING("P2000", dtc);
+    TEST_ASSERT_TRUE(decodeDTCBytes(0x40, 0x35, dtc));
+    TEST_ASSERT_EQUAL_STRING("C0035", dtc);
+    TEST_ASSERT_TRUE(decodeDTCBytes(0x92, 0x34, dtc));
+    TEST_ASSERT_EQUAL_STRING("B1234", dtc);
+    TEST_ASSERT_TRUE(decodeDTCBytes(0xC1, 0x00, dtc));
+    TEST_ASSERT_EQUAL_STRING("U0100", dtc);
+    TEST_ASSERT_FALSE(decodeDTCBytes(0x00, 0x00, dtc));
+}
+
+void test_obd_decoding_speed_throttle_and_coolant(void) {
+    uint8_t data[8] = {};
+    int rpm = 0, coolant = -1, speed = 0, throttle = -1;
+
+    data[3] = 100;
+    decodeOBDResponse(0x0D, data, 8, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(100, speed);
+
+    data[3] = 0xFF;
+    decodeOBDResponse(0x11, data, 8, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(100, throttle);
+
+    data[3] = 0x00;
+    decodeOBDResponse(0x11, data, 8, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(0, throttle);
+
+    data[3] = 0x28;
+    decodeOBDResponse(0x05, data, 8, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(0, coolant);
+}
+
+void test_obd_decoding_invalid_input_preserves_values(void) {
+    uint8_t data[8] = {};
+    int rpm = 1234, coolant = 25, speed = 60, throttle = 40;
+
+    decodeOBDResponse(0x0C, data, 3, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(1234, rpm);
+
+    decodeOBDResponse(0x99, data, 8, rpm, coolant, speed, throttle);
+    TEST_ASSERT_EQUAL(1234, rpm);
+    TEST_ASSERT_EQUAL(25, coolant);
+    TEST_ASSERT_EQUAL(60, speed);
+    TEST_ASSERT_EQUAL(40, throttle);
+}
+
 // New Automated Virtual Vehicle Simulator Tests
 void test_sim_scenario_normal(void) {
     VirtualVehicleSimulator sim;
@@ -120,6 +171,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_obd_decoding_rpm);
     RUN_TEST(test_obd_decoding_coolant);
     RUN_TEST(test_dtc_decoding);
+    RUN_TEST(test_dtc_decoding_code_formats);
+    RUN_TEST(test_obd_decoding_speed_throttle_and_coolant);
+    RUN_TEST(test_obd_decoding_invalid_input_preserves_values);
     // New simulator tests
     RUN_TEST(test_sim_scenario_normal);
     RUN_TEST(test_sim_scenario_weak_batt);
