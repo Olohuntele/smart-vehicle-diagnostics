@@ -1,17 +1,20 @@
 # Smart Vehicle Diagnostic Hub (`mycar-doc`)
 
-An advanced, ESP32-based hardware diagnostic and vehicle state machine system designed for real-time OBD-II fault scanning, ECU memory querying, live PID telemetry, and intelligent vehicle battery management.
+An ESP32-based vehicle diagnostics project with firmware for CAN communication, battery monitoring, an LCD, and power management, plus a host-side virtual vehicle simulator and native tests. The firmware and simulations have not been tested on a real vehicle.
 
 ---
 
 ## 🚀 Features
 
-* **Multi-State Vehicle Lifecycle**: Simulates and manages core operational states: `BOOT`, `LIVE_TELEMETRY`, `FAULT_ALERT`, and `SYSTEM_SLEEP`.
-* **Comprehensive OBD-II Fault Database (`obd_codes.h`)**: Houses 20 generic diagnostic trouble codes (DTCs) complete with severity tiers (`CRIT`, `WARN`, `ADVIS`), color indicators, and plain-English **Layman Advice** for non-technical vehicle owners.
-* **Analog Battery & Telemetry Monitoring**: Real-time 12V–14V battery voltage sensing via ESP32 ADC (`GPIO 34`) with moving-average noise filtering and threshold alerts (Critical `<11.5V`, Low Battery `<12.0V`, Alternator Failure `<13.0V` when running).
-* **CAN Bus & ECU Communication (`MCP2515`)**: Integrates SPI-based MCP2515 CAN transceivers at 500kbps to poll live parameter PIDs (RPM, Coolant Temperature, Vehicle Speed, Throttle Position) and execute Mode 03 DTC memory scans (`0x7DF` broadcast).
-* **I2C LCD User Interface**: Drives a 16x2 I2C LCD display (`SDA:21`, `SCL:22`) to present real-time telemetry dashboards and fault warnings.
-* **Intelligent Power Management & Deep Sleep**: Protects vehicle batteries by automatically entering ESP32 Deep Sleep upon ignition shutoff or inactivity timeouts, with dual wake-up triggers (**EXT0 Ignition Sense** on `GPIO 35` and **Periodic Timer Wake** every 5 minutes for health checks).
+* **Firmware State Machine**: Implements `BOOT`, `LIVE_TELEMETRY`, `FAULT_ALERT`, and `SYSTEM_SLEEP` states.
+* **OBD-II Fault Database (`lib/diagnostic_engine/obd_codes.h`)**: Contains 20 generic diagnostic trouble codes with severity tiers (`CRIT`, `WARN`, `ADVIS`), color indicators, and plain-English advice.
+* **Battery Monitoring**: Samples the ESP32 ADC (`GPIO 34`) with moving-average filtering and reports configured voltage thresholds: Critical `<11.5V`, Low Battery `<12.0V`, and Alternator Failure `<13.0V` while running.
+* **CAN Bus Requests and Response Handling**: Firmware configures the MCP2515 for 500kbps, sends one Mode 01 PID request per poll in round-robin order (RPM, coolant temperature, speed, throttle), and decodes received Mode 01 responses. It sends a Mode 03 DTC request every 15 seconds and processes received DTC responses.
+* **I2C LCD**: Uses a 16x2 I2C LCD (`SDA:21`, `SCL:22`) to display battery/status information and decoded telemetry when available.
+* **Deep Sleep**: Firmware enters ESP32 deep sleep based on ignition and engine/inactivity conditions, with EXT0 ignition-sense and periodic timer wake sources.
+* **Host-Side Simulation and Tests**: The virtual ECU simulator models vehicle scenarios and generates simulated OBD responses. Native tests exercise diagnostic logic and simulation; these are not real-vehicle tests.
+
+No testing has been performed on a real vehicle.
 
 ---
 
@@ -19,12 +22,35 @@ An advanced, ESP32-based hardware diagnostic and vehicle state machine system de
 
 ```text
 smart-vehicle-diagnostics/
-├── platformio.ini      # Project configuration, build flags, and library dependencies
+├── .gitignore
+├── .vscode/
+│   └── extensions.json
+├── platformio.ini
+├── README.md
+├── lib/
+│   ├── diagnostic_engine/
+│   │   ├── diagnostic_engine.cpp
+│   │   ├── diagnostic_engine.h
+│   │   └── obd_codes.h
+│   └── virtual_ecu/
+│       ├── virtual_ecu.cpp
+│       └── virtual_ecu.h
 ├── src/
-│   ├── main.cpp        # Core state machine, ADC battery monitoring, CAN bus loop, and UI logic
-│   └── obd_codes.h     # OBD-II fault code structures, database, and layman translations
-└── README.md
+│   └── main.cpp
+└── test/
+    ├── interactive_sim/
+    │   └── interactive_sim.cpp
+    └── test_diagnostic/
+        └── test_diagnostic.cpp
 ```
+
+## Known limitations
+
+- Mode 03 handles single-frame replies only; more than 2 DTCs are not fully read.
+- Decoders do not yet distinguish unsupported, failed, or missing data.
+- Tests use a simulator written with the same frame assumptions as the firmware, so they do not prove real-vehicle compatibility.
+- The MCP2515 crystal frequency (8 MHz in code) and 5V/3.3V logic levels are unverified on the actual board.
+- Nothing has been tested on a real vehicle.
 
 ---
 
