@@ -49,6 +49,16 @@ class Mode03ParserTest {
     }
 
     @Test
+    fun `known limitation keeps equally plausible single DTC interpretations ambiguous`() {
+        // Only real vehicle captures can resolve whether this payload includes a count byte.
+        val result = Mode03Parser.parse(bytes(0x43, 0x01, 0x33, 0x00, 0x00, 0x00, 0x00), expectedCount = 1)
+
+        val ambiguous = assertInstanceOf(Mode03Result.Ambiguous::class.java, result)
+        assertEquals(listOf("P3300"), (ambiguous.countByteCandidate as Mode03Candidate.Decoded).dtcs.map { it.code })
+        assertEquals(listOf("P0133"), (ambiguous.pairsOnlyCandidate as Mode03Candidate.Decoded).dtcs.map { it.code })
+    }
+
+    @Test
     fun `rejects wrong service and invalid expected count`() {
         assertInstanceOf(Mode03Result.Failure::class.java, Mode03Parser.parse(bytes(0x41, 0x00)))
         assertInstanceOf(Mode03Result.Failure::class.java, Mode03Parser.parse(bytes(0x43), expectedCount = 128))

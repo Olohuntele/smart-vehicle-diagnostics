@@ -31,7 +31,7 @@ object PidDecoder {
             0x05 -> valid(PidReading.Measurement((a - 40).toDouble()), "C")
             0x11 -> valid(PidReading.Measurement(a * 100.0 / 255.0), "%")
             0x01 -> valid(PidReading.MonitorStatus((a and 0x80) != 0, a and 0x7F), "status")
-            else -> DataState.Unsupported
+            else -> DataState.NotDecoded
         }
     }
 

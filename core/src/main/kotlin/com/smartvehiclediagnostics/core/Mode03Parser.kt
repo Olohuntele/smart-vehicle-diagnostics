@@ -16,11 +16,13 @@ object Mode03Parser {
             return Mode03Result.Ambiguous(countByteCandidate, pairsOnlyCandidate)
         }
 
-        val countMatches = countByteCandidate.matches(expectedCount)
-        val pairsMatch = pairsOnlyCandidate.matches(expectedCount)
+        val countByteMatch = countByteCandidate.dtcsIfCountMatches(expectedCount)
+        val pairsOnlyMatch = pairsOnlyCandidate.dtcsIfCountMatches(expectedCount)
         return when {
-            countMatches && !pairsMatch -> countByteCandidate.toResult(Mode03Interpretation.COUNT_BYTE)
-            pairsMatch && !countMatches -> pairsOnlyCandidate.toResult(Mode03Interpretation.PAIRS_ONLY)
+            countByteMatch != null && pairsOnlyMatch == null ->
+                Mode03Result.Decoded(countByteMatch, Mode03Interpretation.COUNT_BYTE)
+            pairsOnlyMatch != null && countByteMatch == null ->
+                Mode03Result.Decoded(pairsOnlyMatch, Mode03Interpretation.PAIRS_ONLY)
             else -> Mode03Result.Ambiguous(countByteCandidate, pairsOnlyCandidate)
         }
     }
@@ -50,15 +52,7 @@ object Mode03Parser {
             is DtcListResult.Invalid -> Mode03Candidate.Invalid(result.reason)
         }
 
-    private fun Mode03Candidate.matches(expectedCount: Int): Boolean =
-        this is Mode03Candidate.Decoded && dtcs.size == expectedCount
-
-    private fun Mode03Candidate.toResult(interpretation: Mode03Interpretation): Mode03Result =
-        when (this) {
-            is Mode03Candidate.Decoded -> Mode03Result.Decoded(dtcs, interpretation)
-            is Mode03Candidate.Invalid -> Mode03Result.Ambiguous(
-                countByteCandidate = this,
-                pairsOnlyCandidate = this
-            )
-        }
+    // A non-null match carries decoded DTCs, so invalid candidates cannot reach selection.
+    private fun Mode03Candidate.dtcsIfCountMatches(expectedCount: Int): List<Dtc>? =
+        (this as? Mode03Candidate.Decoded)?.dtcs?.takeIf { it.size == expectedCount }
 }
