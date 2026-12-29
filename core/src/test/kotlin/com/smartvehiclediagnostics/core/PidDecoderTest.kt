@@ -38,6 +38,14 @@ class PidDecoderTest {
         )
     }
 
+    @Test
+    fun `returns not decoded for an answered but unimplemented PID`() {
+        assertEquals(
+            DataState.NotDecoded,
+            PidDecoder.decode(byteArrayOf(0x41, 0x02, 0x01), 0x02)
+        )
+    }
+
     private fun assertMeasurement(pid: Int, payload: ByteArray, expected: Double, unit: String) {
         val result = PidDecoder.decode(payload, pid)
         val valid = assertInstanceOf(DataState.Valid::class.java, result)
