@@ -11,3 +11,13 @@ From this directory, run the tests with:
 ```shell
 gradle test
 ```
+
+## Run the demo
+
+From `core/`, run the interactive console demo with:
+
+```shell
+gradle run --console=plain
+```
+
+It shows simulated ECU readings, diagnostic reports for available fault codes, and the guided troubleshooting flow when one is available. All data shown by the demo is simulated and is not from a real vehicle.
