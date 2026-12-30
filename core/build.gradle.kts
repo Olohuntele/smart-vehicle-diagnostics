@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm") version "2.5.0"
+    application
 }
 
 repositories {
@@ -19,4 +20,12 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+application {
+    mainClass.set("com.smartvehiclediagnostics.core.DemoMainKt")
+}
+
+tasks.named<JavaExec>("run") {
+    standardInput = System.`in`
 }

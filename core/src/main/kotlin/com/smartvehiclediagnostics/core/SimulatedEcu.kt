@@ -18,10 +18,10 @@ class SimulatedEcu(private val scenario: SimulatedEcuScenario) : VehicleLink {
 
         return when (service) {
             0x01 -> mode01(pid)
-            0x03 -> if (scenario == SimulatedEcuScenario.TWO_DTCS) {
-                response(0x43, 0x02, 0x03, 0x00, 0x04, 0x20)
-            } else {
-                response(0x43)
+            0x03 -> when (scenario) {
+                SimulatedEcuScenario.TWO_DTCS -> response(0x43, 0x02, 0x03, 0x00, 0x04, 0x20)
+                SimulatedEcuScenario.CYLINDER_1_MISFIRE -> response(0x43, 0x01, 0x03, 0x01)
+                else -> response(0x43)
             }
             else -> response(0x7F, service, 0x11)
         }
@@ -29,7 +29,15 @@ class SimulatedEcu(private val scenario: SimulatedEcuScenario) : VehicleLink {
 
     private fun mode01(pid: Int): VehicleResponse =
         when (pid) {
-            0x01 -> response(0x41, 0x01, if (scenario == SimulatedEcuScenario.TWO_DTCS) 0x02 else 0x00)
+            0x01 -> response(
+                0x41,
+                0x01,
+                when (scenario) {
+                    SimulatedEcuScenario.TWO_DTCS -> 0x02
+                    SimulatedEcuScenario.CYLINDER_1_MISFIRE -> 0x81
+                    else -> 0x00
+                }
+            )
             0x05 -> response(0x41, 0x05, 0x5A)
             0x0C -> response(0x41, 0x0C, 0x1B, 0x58)
             0x0D -> response(0x41, 0x0D, 0x3C)
