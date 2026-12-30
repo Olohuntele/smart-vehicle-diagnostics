@@ -39,6 +39,45 @@ sealed interface KnowledgeResult {
 object KnowledgeBase {
     private val entries = listOf(
         DtcKnowledge(
+            code = knownDtc("P0301"),
+            system = "Engine: ignition, fuel, air or mechanical",
+            title = "Cylinder 1 misfire detected",
+            meaning = "The engine control unit has detected misfires in cylinder 1.",
+            baseSeverity = Severity.WARNING,
+            severityBasis = "Misfires reduce power and increase emissions and fuel use.",
+            escalation = "If the check-engine light is flashing, an active misfire may overheat and damage the catalytic converter: treat as CRITICAL and reduce load / stop driving soon.",
+            possibleCauses = listOf(
+                "faulty ignition coil on cylinder 1",
+                "worn or fouled spark plug on cylinder 1",
+                "blocked or faulty fuel injector on cylinder 1",
+                "faulty coil boot, plug lead or wiring connector",
+                "vacuum or intake air leak near cylinder 1",
+                "low compression in cylinder 1"
+            ),
+            commonSymptoms = listOf(
+                "higher fuel consumption",
+                "rough running or reduced power",
+                "check-engine light on"
+            ),
+            firstChecks = listOf(
+                "record the fault code and any freeze-frame data",
+                "inspect the spark plug and ignition coil on cylinder 1"
+            ),
+            confirmingTests = listOf(
+                "swap the cylinder 1 coil with another cylinder's coil and see if the misfire follows it",
+                "remove the cylinder 1 injector and test by hand whether it sprays fuel properly",
+                "compression test on cylinder 1"
+            ),
+            toolsNeeded = listOf(
+                "scan tool with freeze-frame data",
+                "spark plug socket",
+                "compression tester"
+            ),
+            ownerSummary = "One cylinder of the engine is not burning fuel properly. This can waste fuel and reduce power.",
+            notAProofNote = "A misfire code names the cylinder, not the faulty part. The coil, spark plug, injector and other causes must be tested one at a time, and more than one fault can be present.",
+            reviewStatus = ReviewStatus.DRAFT
+        ),
+        DtcKnowledge(
             code = knownDtc("P0300"),
             system = "Engine: ignition, fuel, air or mechanical",
             title = "Random / multiple cylinder misfire detected",
@@ -140,6 +179,8 @@ private fun knownDtc(code: String): Dtc =
 
 class DiagnosticReport(dtcs: List<Dtc>, val dataSource: DataSource) {
     private val items = dtcs.map(KnowledgeBase::lookup)
+    private val knownCount = items.count { it is KnowledgeResult.Found }
+    private val notAssessedCount = items.size - knownCount
 
     val highestSeverity: Severity? = items
         .mapNotNull { (it as? KnowledgeResult.Found)?.entry?.baseSeverity }
@@ -147,6 +188,10 @@ class DiagnosticReport(dtcs: List<Dtc>, val dataSource: DataSource) {
 
     fun renderOwner(): String = buildString {
         appendLine("Data source: ${dataSource.name}")
+        if (items.isEmpty()) {
+            append("No fault codes to report.")
+            return@buildString
+        }
         items.forEachIndexed { index, result ->
             if (index > 0) appendLine()
             when (result) {
@@ -158,11 +203,15 @@ class DiagnosticReport(dtcs: List<Dtc>, val dataSource: DataSource) {
             }
         }
         appendLine()
-        append("Highest severity: ${highestSeverity?.name ?: "None"}")
+        appendSeveritySummary()
     }
 
     fun renderTechnician(): String = buildString {
         appendLine("Data source: ${dataSource.name}")
+        if (items.isEmpty()) {
+            append("No fault codes to report.")
+            return@buildString
+        }
         items.forEachIndexed { index, result ->
             if (index > 0) appendLine()
             when (result) {
@@ -174,7 +223,18 @@ class DiagnosticReport(dtcs: List<Dtc>, val dataSource: DataSource) {
             }
         }
         appendLine()
-        append("Highest severity: ${highestSeverity?.name ?: "None"}")
+        appendSeveritySummary()
+    }
+
+    private fun StringBuilder.appendSeveritySummary() {
+        when {
+            knownCount == 0 ->
+                append("Highest severity: not assessed (no knowledge entry yet for these codes)")
+            notAssessedCount > 0 ->
+                append("Highest severity among known codes: ${highestSeverity?.name} ($notAssessedCount code(s) not assessed)")
+            else ->
+                append("Highest severity: ${highestSeverity?.name}")
+        }
     }
 
     private fun StringBuilder.appendOwnerEntry(entry: DtcKnowledge) {

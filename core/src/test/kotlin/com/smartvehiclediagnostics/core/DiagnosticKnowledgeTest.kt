@@ -27,6 +27,26 @@ class DiagnosticKnowledgeTest {
     }
 
     @Test
+    fun `P0301 entry has supplied content and cause order`() {
+        val entry = (KnowledgeBase.lookup(dtc("P0301")) as KnowledgeResult.Found).entry
+
+        assertEquals("Cylinder 1 misfire detected", entry.title)
+        assertEquals(Severity.WARNING, entry.baseSeverity)
+        assertEquals(ReviewStatus.DRAFT, entry.reviewStatus)
+        assertEquals(
+            listOf(
+                "faulty ignition coil on cylinder 1",
+                "worn or fouled spark plug on cylinder 1",
+                "blocked or faulty fuel injector on cylinder 1",
+                "faulty coil boot, plug lead or wiring connector",
+                "vacuum or intake air leak near cylinder 1",
+                "low compression in cylinder 1"
+            ),
+            entry.possibleCauses
+        )
+    }
+
+    @Test
     fun `owner report includes source proof note and severity specific technician line`() {
         val p0300 = DiagnosticReport(listOf(dtc("P0300")), DataSource.SIMULATED).renderOwner()
         assertTrue(p0300.startsWith("Data source: SIMULATED"))
@@ -58,11 +78,37 @@ class DiagnosticKnowledgeTest {
     @Test
     fun `unknown codes are reported and ignored for highest severity`() {
         val report = DiagnosticReport(listOf(dtc("P0420")), DataSource.REAL)
-        assertTrue(report.renderOwner().contains("no knowledge entry yet"))
+        listOf(report.renderOwner(), report.renderTechnician()).forEach {
+            assertTrue(it.contains("no knowledge entry yet"))
+            assertTrue(it.endsWith("Highest severity: not assessed (no knowledge entry yet for these codes)"))
+        }
         assertEquals(null, report.highestSeverity)
 
         val knownAndUnknown = DiagnosticReport(listOf(dtc("P0171"), dtc("P0420")), DataSource.REAL)
         assertEquals(Severity.ADVISORY, knownAndUnknown.highestSeverity)
+        listOf(knownAndUnknown.renderOwner(), knownAndUnknown.renderTechnician()).forEach {
+            assertTrue(it.endsWith("Highest severity among known codes: ADVISORY (1 code(s) not assessed)"))
+        }
+    }
+
+    @Test
+    fun `empty report has no severity summary`() {
+        val report = DiagnosticReport(emptyList(), DataSource.SIMULATED)
+
+        listOf(report.renderOwner(), report.renderTechnician()).forEach {
+            assertTrue(it.endsWith("No fault codes to report."))
+            assertFalse(it.contains("Highest severity:"))
+        }
+    }
+
+    @Test
+    fun `all known report has plain highest severity`() {
+        val report = DiagnosticReport(listOf(dtc("P0301")), DataSource.SIMULATED)
+
+        listOf(report.renderOwner(), report.renderTechnician()).forEach {
+            assertTrue(it.endsWith("Highest severity: WARNING"))
+            assertFalse(it.contains("among known codes"))
+        }
     }
 
     private fun dtc(code: String): Dtc =
