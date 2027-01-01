@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,8 +25,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.smartvehiclediagnostics.core.DataSource
 import com.smartvehiclediagnostics.core.DataState
@@ -33,6 +37,7 @@ import com.smartvehiclediagnostics.core.Reading
 import com.smartvehiclediagnostics.core.SimulatedEcu
 import com.smartvehiclediagnostics.core.SimulatedEcuScenario
 import com.smartvehiclediagnostics.core.VehicleSession
+import java.util.Locale
 
 private data class DisplayPid(val pid: Int, val label: String)
 
@@ -59,7 +64,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ScenarioScreen() {
-    var selectedScenario by remember { mutableStateOf<SimulatedEcuScenario?>(null) }
+    var selectedScenarioName by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedScenario = selectedScenarioName?.let { SimulatedEcuScenario.valueOf(it) }
     val activeScenario = selectedScenario ?: SimulatedEcuScenario.NORMAL_RUNNING
     val readings = remember(activeScenario) {
         val session = VehicleSession(SimulatedEcu(activeScenario))
@@ -70,39 +76,46 @@ private fun ScenarioScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .safeDrawingPadding()
     ) {
         SimulationBanner(bannerReading)
 
-        if (selectedScenario == null) {
-            Text("Vehicle diagnostics", style = MaterialTheme.typography.headlineMedium)
-            Text("Choose a simulator scenario")
-            SimulatedEcuScenario.entries.forEach { scenario ->
-                Button(
-                    onClick = { selectedScenario = scenario },
-                    modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (selectedScenario == null) {
+                Text("Vehicle diagnostics", style = MaterialTheme.typography.headlineMedium)
+                Text("Choose a simulator scenario")
+                SimulatedEcuScenario.entries.forEach { scenario ->
+                    Button(
+                        onClick = { selectedScenarioName = scenario.name },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(scenario.name)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(scenario.name)
+                    Text(activeScenario.name, style = MaterialTheme.typography.headlineSmall)
+                    Button(onClick = { selectedScenarioName = null }) {
+                        Text("Scenarios")
+                    }
+                }
+                displayPids.forEach { displayPid ->
+                    PidCard(displayPid, checkNotNull(readings[displayPid.pid]))
                 }
             }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(activeScenario.name, style = MaterialTheme.typography.headlineSmall)
-                Button(onClick = { selectedScenario = null }) {
-                    Text("Scenarios")
-                }
-            }
-            displayPids.forEach { displayPid ->
-                PidCard(displayPid, checkNotNull(readings[displayPid.pid]))
-            }
+            Spacer(modifier = Modifier.height(4.dp))
         }
-        Spacer(modifier = Modifier.height(4.dp))
     }
 }
 
@@ -112,11 +125,15 @@ private fun SimulationBanner(reading: Reading<PidReading>) {
         DataSource.SIMULATED -> "SIMULATED DATA - NOT FROM A REAL VEHICLE"
         DataSource.REAL -> "REAL VEHICLE DATA"
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFC107))
+    ) {
         Text(
             text = message,
             modifier = Modifier.padding(16.dp),
-            style = MaterialTheme.typography.titleSmall
+            style = MaterialTheme.typography.titleSmall,
+            color = Color(0xFF1F1B00)
         )
     }
 }
@@ -148,7 +165,8 @@ private fun Reading<PidReading>.stateName(): String =
 private fun Reading<PidReading>.valueDescription(): String =
     when (val result = state) {
         is DataState.Valid -> when (val value = result.value) {
-            is PidReading.Measurement -> "${value.value} ${result.unit}"
+            is PidReading.Measurement ->
+                String.format(Locale.ROOT, "%.1f %s", value.value, result.unit)
             is PidReading.MonitorStatus ->
                 "MIL ${if (value.milOn) "on" else "off"}, ${value.dtcCount} fault code(s)"
         }
