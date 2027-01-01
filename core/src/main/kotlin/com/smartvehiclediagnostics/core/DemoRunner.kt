@@ -37,25 +37,34 @@ class DemoRunner(
         val readings = pids.associateWith { pid -> session.readPid(pid) }
         readings.forEach { (pid, reading) -> printReading(pid, reading) }
 
-        val monitorStatus = when (val state = readings.getValue(0x01).state) {
-            is DataState.Valid -> state.value as? PidReading.MonitorStatus
-            else -> null
+        val reportResolution = when (
+            val result = DiagnosticReportResolver.resolve(link, readings.getValue(0x01))
+        ) {
+            DiagnosticReportResolution.StatusUnavailable -> {
+                output("Could not read the vehicle's fault-code status, so no report can be given.")
+                return
+            }
+            DiagnosticReportResolution.NoFaultCodes -> {
+                output("No fault codes are stored.")
+                return
+            }
+            DiagnosticReportResolution.CouldNotInterpretMode03 -> {
+                output("Mode 03 reply could not be interpreted safely.")
+                return
+            }
+            is DiagnosticReportResolution.Ready -> {
+                output("DTCs: ${result.dtcs.joinToString { it.code }}")
+                result
+            }
         }
-        if (monitorStatus == null) {
-            output("Could not read the vehicle's fault-code status, so no report can be given.")
-            return
-        }
-        if (monitorStatus.dtcCount == 0) {
-            output("No fault codes are stored.")
-            return
-        }
-        val dtcs = readDtcs(link, monitorStatus.dtcCount) ?: return
 
         val reportView = chooseReportView() ?: return
-        val report = DiagnosticReport(dtcs, DataSource.SIMULATED)
-        output(if (reportView == "o") report.renderOwner() else report.renderTechnician())
+        output(
+            if (reportView == "o") reportResolution.report.renderOwner()
+            else reportResolution.report.renderTechnician()
+        )
 
-        val flow = dtcs.firstNotNullOfOrNull(FlowRegistry::forDtc) ?: return
+        val flow = reportResolution.dtcs.firstNotNullOfOrNull(FlowRegistry::forDtc) ?: return
         if (chooseGuidedTroubleshooting() == true) {
             runFlow(flow)
         }
@@ -74,26 +83,6 @@ class DemoRunner(
             DataState.Missing -> "not decoded"
         }
         output("PID 0x${pid.toString(16).uppercase().padStart(2, '0')}: $rendered; Data source: ${reading.source}")
-    }
-
-    private fun readDtcs(link: VehicleLink, expectedCount: Int): List<Dtc>? {
-        val response = when (val reply = link.send(byteArrayOf(0x03, 0x00))) {
-            is VehicleResponse.Response -> reply.bytes
-            is VehicleResponse.Error -> {
-                output("Mode 03 reply could not be interpreted safely.")
-                return null
-            }
-        }
-        return when (val parsed = Mode03Parser.parse(response, expectedCount)) {
-            is Mode03Result.Decoded -> {
-                output("DTCs: ${parsed.dtcs.joinToString { it.code }}")
-                parsed.dtcs
-            }
-            is Mode03Result.Ambiguous, is Mode03Result.Failure -> {
-                output("Mode 03 reply could not be interpreted safely.")
-                null
-            }
-        }
     }
 
     private fun chooseReportView(): String? {
