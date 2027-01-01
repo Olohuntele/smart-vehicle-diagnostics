@@ -2,6 +2,7 @@ package com.smartvehiclediagnostics.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,12 +28,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.smartvehiclediagnostics.core.DataSource
 import com.smartvehiclediagnostics.core.DataState
+import com.smartvehiclediagnostics.core.DiagnosticReportResolution
+import com.smartvehiclediagnostics.core.DiagnosticReportResolver
 import com.smartvehiclediagnostics.core.PidReading
 import com.smartvehiclediagnostics.core.Reading
 import com.smartvehiclediagnostics.core.SimulatedEcu
@@ -40,6 +43,11 @@ import com.smartvehiclediagnostics.core.VehicleSession
 import java.util.Locale
 
 private data class DisplayPid(val pid: Int, val label: String)
+
+private data class ScenarioData(
+    val readings: Map<Int, Reading<PidReading>>,
+    val reportResolution: DiagnosticReportResolution
+)
 
 private val displayPids = listOf(
     DisplayPid(0x0C, "RPM"),
@@ -65,12 +73,22 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ScenarioScreen() {
     var selectedScenarioName by rememberSaveable { mutableStateOf<String?>(null) }
+    var showOwnerReport by rememberSaveable { mutableStateOf(true) }
     val selectedScenario = selectedScenarioName?.let { SimulatedEcuScenario.valueOf(it) }
     val activeScenario = selectedScenario ?: SimulatedEcuScenario.NORMAL_RUNNING
-    val readings = remember(activeScenario) {
-        val session = VehicleSession(SimulatedEcu(activeScenario))
-        displayPids.associate { it.pid to session.readPid(it.pid) }
+    BackHandler(enabled = selectedScenario != null) {
+        selectedScenarioName = null
     }
+    val scenarioData = remember(activeScenario) {
+        val link = SimulatedEcu(activeScenario)
+        val session = VehicleSession(link)
+        val readings = displayPids.associate { it.pid to session.readPid(it.pid) }
+        ScenarioData(
+            readings,
+            DiagnosticReportResolver.resolve(link, checkNotNull(readings[0x01]))
+        )
+    }
+    val readings = scenarioData.readings
     val bannerReading = checkNotNull(readings[0x01])
 
     Column(
@@ -100,21 +118,63 @@ private fun ScenarioScreen() {
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(activeScenario.name, style = MaterialTheme.typography.headlineSmall)
                     Button(onClick = { selectedScenarioName = null }) {
-                        Text("Scenarios")
+                        Text("Back")
                     }
                 }
                 displayPids.forEach { displayPid ->
                     PidCard(displayPid, checkNotNull(readings[displayPid.pid]))
                 }
+                ReportSection(
+                    resolution = scenarioData.reportResolution,
+                    showOwnerReport = showOwnerReport,
+                    onOwnerSelected = { showOwnerReport = true },
+                    onTechnicianSelected = { showOwnerReport = false }
+                )
             }
             Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun ReportSection(
+    resolution: DiagnosticReportResolution,
+    showOwnerReport: Boolean,
+    onOwnerSelected: () -> Unit,
+    onTechnicianSelected: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Report", style = MaterialTheme.typography.titleLarge)
+            when (resolution) {
+                DiagnosticReportResolution.StatusUnavailable ->
+                    Text("Could not read the vehicle's fault-code status, so no report can be given.")
+                DiagnosticReportResolution.NoFaultCodes ->
+                    Text("No fault codes are stored.")
+                DiagnosticReportResolution.CouldNotInterpretMode03 ->
+                    Text("Mode 03 reply could not be interpreted safely.")
+                is DiagnosticReportResolution.Ready -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (showOwnerReport) {
+                            Button(onClick = onOwnerSelected) { Text("Owner") }
+                            OutlinedButton(onClick = onTechnicianSelected) { Text("Technician") }
+                        } else {
+                            OutlinedButton(onClick = onOwnerSelected) { Text("Owner") }
+                            Button(onClick = onTechnicianSelected) { Text("Technician") }
+                        }
+                    }
+                    Text(
+                        if (showOwnerReport) resolution.report.renderOwner()
+                        else resolution.report.renderTechnician()
+                    )
+                }
+            }
         }
     }
 }
