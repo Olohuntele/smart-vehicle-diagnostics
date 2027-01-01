@@ -23,14 +23,29 @@ class DemoRunnerTest {
         assertTrue(output.any { it == "Flow finished." })
         assertTrue(output.contains("History:"))
         assertTrue(output.contains("9. s7: Fully resolved"))
+        assertTrue(output.any { it.contains("Cylinder 1 misfire detected") })
+        assertTrue(output.any { it.contains("50.2 %") })
+        assertTrue(output.any { it.contains("1750.0 rpm") })
     }
 
     @Test
     fun `nonresponding scenario reports communication failures without measurements`() {
-        val output = runDemo(listOf("4", "o", "0"))
+        val output = runDemo(listOf("4", "0"))
 
         assertTrue(output.any { it.contains("communication failure:") })
         assertFalse(output.any { it.contains("1750.0 rpm") || it.contains("60.0 km/h") })
+        assertTrue(output.contains("Could not read the vehicle's fault-code status, so no report can be given."))
+        assertFalse(output.any { it.startsWith("Data source:") || it.contains("Highest severity") })
+        assertFalse(output.contains("Owner or technician view? (o/t)"))
+    }
+
+    @Test
+    fun `normal scenario reports no stored codes without prompting for a report`() {
+        val output = runDemo(listOf("1", "0"))
+
+        assertTrue(output.contains("No fault codes are stored."))
+        assertFalse(output.any { it.startsWith("Data source:") || it.contains("Highest severity") })
+        assertFalse(output.contains("Owner or technician view? (o/t)"))
     }
 
     @Test
