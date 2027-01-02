@@ -98,6 +98,74 @@ class Elm327LinkTest {
     }
 
     @Test
+    fun `Mode 01 speed data equal to response service is accepted`() {
+        val link = readyLink("410D41\r>")
+
+        assertEquals(
+            listOf(0x41, 0x0D, 0x41),
+            responseBytes(link.send(bytes(0x01, 0x0D)))
+        )
+    }
+
+    @Test
+    fun `Mode 01 coolant data equal to response service is accepted`() {
+        val link = readyLink("410541\r>")
+
+        assertEquals(
+            listOf(0x41, 0x05, 0x41),
+            responseBytes(link.send(bytes(0x01, 0x05)))
+        )
+    }
+
+    @Test
+    fun `Mode 03 P0143 payload reaches parser and decodes`() {
+        val link = readyLink("43010143\r>")
+
+        val response = link.send(bytes(0x03, 0x00)) as VehicleResponse.Response
+        val parsed = assertInstanceOf(
+            Mode03Result.Decoded::class.java,
+            Mode03Parser.parse(response.bytes, expectedCount = 1)
+        )
+
+        assertEquals(listOf("P0143"), parsed.dtcs.map { it.code })
+    }
+
+    @Test
+    fun `single-line reply with data equal to service marker is accepted`() {
+        val link = readyLink("411141\r>")
+
+        assertEquals(
+            listOf(0x41, 0x11, 0x41),
+            responseBytes(link.send(bytes(0x01, 0x11)))
+        )
+    }
+
+    @Test
+    fun `successful BUS INIT lines are ignored before Mode 01 data`() {
+        val replies = listOf(
+            "SEARCHING...\r\nBUS INIT: OK\r\n41 00 BE 3E B8 11\r>",
+            "BUS INIT: ...OK\r\n4100BE3EB811\r>"
+        )
+
+        replies.forEach { rawReply ->
+            val link = readyLink(rawReply)
+
+            assertEquals(
+                listOf(0x41, 0x00, 0xBE, 0x3E, 0xB8, 0x11),
+                responseBytes(link.send(bytes(0x01, 0x00)))
+            )
+        }
+    }
+
+    @Test
+    fun `failed BUS INIT returns its raw reason`() {
+        val rawReason = "BUS INIT: ...ERROR"
+        val link = readyLink("$rawReason\r>")
+
+        assertEquals(VehicleResponse.Error(rawReason), link.send(bytes(0x01, 0x00)))
+    }
+
+    @Test
     fun `Mode 03 no codes response is accepted`() {
         val (link, connection) = readyLinkWithConnection("43\r>")
 
@@ -226,12 +294,12 @@ class Elm327LinkTest {
     }
 
     @Test
-    fun `concatenated ECU replies are rejected`() {
-        val link = readyLink("410D3C410D40\r>")
+    fun `multiple ECU CR-delimited lines are rejected`() {
+        val link = readyLink("410D3C\r410D40\r>")
 
         val error = assertInstanceOf(VehicleResponse.Error::class.java, link.send(bytes(0x01, 0x0D)))
 
-        assertTrue(error.reason.contains("Repeated response service marker"))
+        assertTrue(error.reason.contains("Multiple response lines"))
     }
 
     @Test

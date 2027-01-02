@@ -222,10 +222,6 @@ class Elm327Link(
         if (bytes.size > MAX_SINGLE_FRAME_BYTES) {
             return "Response exceeds a single OBD frame; multi-frame replies are not supported"
         }
-        val marker = if (responseService == 0x7F) 0x7F else expectedService
-        if (bytes.drop(1).any { (it.toInt() and 0xFF) == marker }) {
-            return "Repeated response service marker; multiple ECU replies or framing are ambiguous"
-        }
 
         if (responseService == 0x7F) return null
         when (command.service) {
@@ -264,12 +260,24 @@ class Elm327Link(
             .map(String::trim)
             .filter(String::isNotEmpty)
             .filterNot { it.equals(command, ignoreCase = true) }
-            .filterNot { it.equals("SEARCHING...", ignoreCase = true) || it.equals("SEARCHING", ignoreCase = true) }
+            .filterNot(::isSearchingLine)
+            .filterNot(::isSuccessfulBusInitLine)
     }
 
     private fun isNonDataReply(line: String): Boolean {
         val normalized = line.trim().uppercase(Locale.ROOT)
         return normalized in NON_DATA_REPLIES || normalized.startsWith("BUS INIT")
+    }
+
+    private fun isSearchingLine(line: String): Boolean =
+        line.equals("SEARCHING...", ignoreCase = true) || line.equals("SEARCHING", ignoreCase = true)
+
+    private fun isSuccessfulBusInitLine(line: String): Boolean {
+        val normalized = line.trim().uppercase(Locale.ROOT)
+        if (!normalized.startsWith("BUS INIT:")) return false
+
+        val status = normalized.substringAfter(':').trim().trimStart('.').trim()
+        return status == "OK"
     }
 
     private fun timeoutReason(command: String, rawReply: String): String =
