@@ -12,6 +12,10 @@ From this directory, run the tests with:
 gradle test
 ```
 
+## ELM327 link
+
+The ELM327 link is implemented against a scripted fake connection only. It has not been tested on real ELM327 hardware or a real vehicle. Multi-line and multi-frame responses are rejected rather than reassembled or selected. With `ATH0`, ECU headers are hidden, so a response that does not expose multiple lines or repeated service markers cannot be independently attributed to an ECU.
+
 ## Run the demo
 
 From `core/`, run the interactive console demo with:
