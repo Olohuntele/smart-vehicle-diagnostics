@@ -13,7 +13,8 @@ data class Elm327TranscriptEntry(
     val timestamp: Instant,
     val command: String,
     val rawReply: String,
-    val timedOut: Boolean
+    val timedOut: Boolean,
+    val discardedBeforeCommand: String = ""
 )
 
 class Elm327Link(
@@ -133,8 +134,10 @@ class Elm327Link(
 
     @Synchronized
     fun exportTranscript(): String = transcriptEntries.joinToString("\n") { entry ->
-        "${entry.timestamp} TX ${escapeTraffic(entry.command)} RX ${escapeTraffic(entry.rawReply)} " +
-            "timedOut=${entry.timedOut}"
+        val discarded = if (entry.discardedBeforeCommand.isEmpty()) "" else
+            " DISCARDED ${escapeTraffic(entry.discardedBeforeCommand)}"
+        "${entry.timestamp} TX ${escapeTraffic(entry.command)} RX ${escapeTraffic(entry.rawReply)}" +
+            "$discarded timedOut=${entry.timedOut}"
     }
 
     @Synchronized
@@ -146,19 +149,23 @@ class Elm327Link(
     private fun exchange(command: String): ExchangeResult {
         val wireCommand = "$command\r"
         val timestamp = Instant.now()
+        var discarded = ""
 
         return try {
             connection.write(wireCommand)
+            discarded = connection.takeDiscardedBytes()
             val reply = connection.readReply(timeoutMillis)
             transcriptEntries += Elm327TranscriptEntry(
                 timestamp,
                 wireCommand,
                 reply.rawReply,
-                reply.timedOut
+                reply.timedOut,
+                discarded + reply.discardedBeforeCommand
             )
             ExchangeResult.Success(reply)
         } catch (exception: IOException) {
-            transcriptEntries += Elm327TranscriptEntry(timestamp, wireCommand, "", false)
+            discarded += connection.takeDiscardedBytes()
+            transcriptEntries += Elm327TranscriptEntry(timestamp, wireCommand, "", false, discarded)
             ExchangeResult.Failure("Adapter I/O error for $command: ${exception.message ?: "unknown I/O error"}")
         }
     }
